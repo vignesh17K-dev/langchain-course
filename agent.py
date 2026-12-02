@@ -33,8 +33,22 @@ orders = [
 ]
 
 
+
+def convert_to_minutes(delivery_time: str) -> float:
+    delivery_time = delivery_time.lower().replace(" ", "")
+
+    if "hr" in delivery_time:
+        return float(delivery_time.replace("hrs", "").replace("hr", "")) * 60
+
+    elif "min" in delivery_time:
+        return float(delivery_time.replace("mins", "").replace("min", ""))
+
+    else:
+        raise ValueError("Invalid delivery time format")
+
+
 @tool
-def get_order_details(product_name) -> dict:
+def get_order_details(product_name: str) -> dict:
     """
     Get compelete order based on product_name
     argument:
@@ -58,7 +72,7 @@ def is_refund_eligible(order_data: dict) -> bool:
        This return a boolean user is eligible for refund or not
     """
 
-    delivery_time = int(order_data["delivery_time"].replace("mins", ""))
+    delivery_time = convert_to_minutes(order_data["delivery_time"])
     deilvery_status = order_data["status"]
 
     if delivery_time > 30 and deilvery_status == "on the way":
@@ -83,16 +97,17 @@ def get_refund(order_data: dict, is_refund_eligible: bool) -> str:
     return :
         this returns refund amount
     """
-    print(f"This order is eligible for {is_refund_eligible}")
+    print(
+        f"This order {'is eligible for refund' if is_refund_eligible else 'not eligible for refund'}"
+    )
+
     if is_refund_eligible:
         return f"The refund amount is {order_data['amount']}"
     else:
-        return (
-            f"The refund amount is {order_data['amount']}, since not eligible for refund"
-        )
+        return f"The refund amount is {order_data['amount']}, since not eligible for refund"
 
 
-@traceable(name="Agent loopping")
+@traceable(name="Agent looping")
 def run_agent(query: str) -> str:
 
     MODEL = "qwen3:4b"
@@ -136,12 +151,11 @@ def run_agent(query: str) -> str:
                 content=str(execute_selected_tool_call), tool_call_id=tool_call_id
             )
         )
-                   
 
 
 def main() -> str:
     result = run_agent(
-        "I have ordered PS5, can u check when i will get my order deilvered , i have waiting for more than 1 hour also check whether i am eligible for refund"
+        "I have ordered Laptop, can u check when i will get my order deilvered , i have waiting for more than 30mins also check whether i am eligible for refund"
     )
     print(result)
 
@@ -150,6 +164,7 @@ if __name__ == "__main__":
     main()
 
 
+# Agent looping
 # step 1 -> bind tools with llm
 # step 2 -> invoke llm with the message -> ai message response with response_tool_call -> search
 # step 3 -> append the ai result to the messages
