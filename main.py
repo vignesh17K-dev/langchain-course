@@ -1,47 +1,49 @@
-import os
 from operator import itemgetter
-
+import os
 from dotenv import load_dotenv
-from langchain_core.messages import HumanMessage
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_ollama import OllamaEmbeddings, ChatOllama
 from langchain_pinecone import PineconeVectorStore
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
 
 load_dotenv()
 
-print("Initializing components...")
 
-embeddings = OpenAIEmbeddings()
-llm = ChatOpenAI(model="gpt-6.2-sol")
+print("initializing")
+# 1. initailise llm model
+llm = ChatOllama(model="gemma3:1b", temperature=0)
 
-vectorstore = PineconeVectorStore(
-    index_name=os.environ["INDEX_NAME"], embedding=embeddings
+# 2. initailise emdding model
+embedding = OllamaEmbeddings(model="nomic-embed-text:latest")
+
+# 3. get vector database
+vector_store = PineconeVectorStore(
+    index_name=os.environ["INDEX_NAME"], embedding=embedding
 )
 
-retriever = vectorstore.as_retriever(search_kwargs={"k": 3})
+# 4. To search the vector store and provide top 5 results
+retriever = vector_store.as_retriever(search_kwargs={"k": 5})
 
-prompt_template = ChatPromptTemplate.from_template(
-    """Answer the question based only on the following context:
+# 5. Create a prompt template
+prompt_template = ChatPromptTemplate.from_template("""
+         Answer the question based only on the following context:
 
 {context}
 
 Question: {question}
+ 
+Provide a detailed answer:
 
-Provide a detailed answer:"""
-)
+""")
 
 
-def format_docs(docs):
-    """Format retrieved documents into a single string."""
+def format_doc(docs: list) -> str:
     return "\n\n".join(doc.page_content for doc in docs)
 
 
-# ============================================================================
-# IMPLEMENTATION 1: Without LCEL (Simple Function-Based Approach)
-# ============================================================================
-def retrieval_chain_without_lcel(query: str):
+# Implement 1 without LCEL
+def retrieval_without_langchain(question):
     """
     Simple retrieval chain without LCEL.
     Manually retrieves documents, formats them, and generates a response.
@@ -53,92 +55,52 @@ def retrieval_chain_without_lcel(query: str):
     - Harder to compose with other chains
     - More verbose and error-prone
     """
-    # Step 1: Retrieve relevant documents
-    docs = retriever.invoke(query)
 
-    # Step 2: Format documents into context string
-    context = format_docs(docs)
+    # 1. get relevant documents based on query
+    document = retriever.invoke(question)
 
-    # Step 3: Format the prompt with context and question
-    messages = prompt_template.format_messages(context=context, question=query)
+    # 2. format that documents
+    formated_doc = format_doc(document)
 
-    # Step 4: Invoke LLM with the formatted messages
+    # 3. format the prompt with context and query
+    messages = prompt_template.format_messages(question=question, context=formated_doc)
+
+    # 4. invoke llm call
     response = llm.invoke(messages)
 
-    # Step 5: Return the content
+    # 5. Return the response
     return response.content
 
 
-# ============================================================================
-# IMPLEMENTATION 2: With LCEL (LangChain Expression Language) - BETTER APPROACH
-# ============================================================================
-def create_retrieval_chain_with_lcel():
-    """
-    Create a retrieval chain using LCEL (LangChain Expression Language).
-    Returns a chain that can be invoked with {"question": "..."}
+# Implement 2 with LCEL
+def create_retrieval_with_langchain():
+        # LCEL doesn't execute string only executable function as allowed in LCEL
+        # RunnablePassthrough execute and keeps the input unchanged example -> question here 
+        # RunnablePassthrough.assign Add or update dictionary fields example here , context is assigned to the dic field 
 
-    Advantages over non-LCEL approach:
-    - Declarative and composable: Easy to chain operations with pipe operator (|)
-    - Built-in streaming: chain.stream() works out of the box
-    - Built-in async: chain.ainvoke() and chain.astream() available
-    - Batch processing: chain.batch() for multiple inputs
-    - Type safety: Better integration with LangChain's type system
-    - Less code: More concise and readable
-    - Reusable: Chain can be saved, shared, and composed with other chains
-    - Better debugging: LangChain provides better observability tools
-    """
+        # itemgetter is used to get the item in data based on key example 
+
+        # data = {
+        #      "question":"hello world"
+        # }
+        # get_question = itemgetter("question") 
+        # get_question(data)
+
     retrieval_chain = (
         RunnablePassthrough.assign(
-            context=itemgetter("question") | retriever | format_docs
+            context=itemgetter("question") | retriever | format_doc
         )
         | prompt_template
         | llm
         | StrOutputParser()
     )
+
     return retrieval_chain
 
 
 if __name__ == "__main__":
-    print("Retrieving...")
-
-    # Query
     query = "what is Pinecone in machine learning?"
-
-    # ========================================================================
-    # Option 0: Raw invocation without RAG
-    # ========================================================================
-    print("\n" + "=" * 70)
-    print("IMPLEMENTATION 0: Raw LLM Invocation (No RAG)")
-    print("=" * 70)
-    result_raw = llm.invoke([HumanMessage(content=query)])
-    print("\nAnswer:")
-    print(result_raw.content)
-
-    # ========================================================================
-    # Option 1: Use implementation WITHOUT LCEL
-    # ========================================================================
-    print("\n" + "=" * 70)
-    print("IMPLEMENTATION 1: Without LCEL")
-    print("=" * 70)
-    result_without_lcel = retrieval_chain_without_lcel(query)
-    print("\nAnswer:")
-    print(result_without_lcel)
-
-    # ========================================================================
-    # Option 2: Use implementation WITH LCEL (Better Approach)
-    # ========================================================================
-    print("\n" + "=" * 70)
-    print("IMPLEMENTATION 2: With LCEL - Better Approach")
-    print("=" * 70)
-    print("Why LCEL is better:")
-    print("- More concise and declarative")
-    print("- Built-in streaming: chain.stream()")
-    print("- Built-in async: chain.ainvoke()")
-    print("- Easy to compose with other chains")
-    print("- Better for production use")
-    print("=" * 70)
-
-    chain_with_lcel = create_retrieval_chain_with_lcel()
-    result_with_lcel = chain_with_lcel.invoke({"question": query})
-    print("\nAnswer:")
-    print(result_with_lcel)
+    # print(retrieval_without_langchain(query))
+    retrieval_function = create_retrieval_with_langchain()
+    result = retrieval_function.invoke({"question": query})
+    print(result)
